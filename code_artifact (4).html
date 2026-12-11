@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>リアルタイム刻印検査システム</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Noto Sans JP -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        /* カメラ映像のコンテナ */
+        .camera-container {
+            position: relative;
+            width: 100%;
+            height: 55vh;
+            min-height: 320px;
+            background-color: #000;
+            overflow: hidden;
+            border-radius: 1rem;
+        }
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        /* ターゲット枠のアニメーション */
+        @keyframes pulse-border {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            50% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+        }
+        .target-ok {
+            border-color: #22c55e !important;
+            animation: pulse-border 1.5s infinite;
+        }
+        .target-ng {
+            border-color: #ef4444 !important;
+        }
+        .target-standby {
+            border-color: #38bdf8 !important;
+        }
+        /* カスタムレンジスライダー */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -6px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            cursor: pointer;
+            background: #334155;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="flex flex-col min-h-screen p-3 sm:p-5 max-w-2xl mx-auto">
+
+    <!-- ヘッダー -->
+    <header class="flex items-center justify-between mb-3">
+        <div>
+            <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                <span class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-ping"></span>
+                刻印リアルタイム検査
+            </h1>
+            <p class="text-xs text-slate-400">カメラをかざして自動判定（撮影不要）</p>
+        </div>
+        <div class="flex gap-2">
+            <button id="btn-torch" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700 text-amber-300 transition hidden">
+                🔦 ライト
+            </button>
+            <button id="btn-focus" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700 text-sky-300 transition">
+                🔍 ピント調整
+            </button>
+            <button id="btn-switch-cam" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700 text-slate-200 transition">
+                🔄 レンズ切替
+            </button>
+        </div>
+    </header>
+
+    <!-- Android用：レンズ選択バー（複数カメラ検出時に表示） -->
+    <div id="lens-selector-bar" class="hidden mb-2 flex items-center gap-2 overflow-x-auto pb-1">
+        <span class="text-[11px] text-slate-400 whitespace-nowrap">背面レンズ選択:</span>
+        <div id="lens-buttons" class="flex gap-1.5"></div>
+    </div>
+
+    <!-- メインカメラビュー -->
+    <div class="camera-container shadow-2xl border border-slate-800 relative">
+        <video id="video" autoplay playsinline muted></video>
+        
+        <!-- ガイドオーバーレイ -->
+        <div class="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
+            <!-- 上部ガイドメッセージ -->
+            <div id="guide-badge" class="mb-4 px-3 py-1 rounded-full bg-slate-900/80 backdrop-blur-sm text-xs font-medium text-sky-300 border border-sky-500/30">
+                キャップのフチの刻印を枠内に合わせてください
+            </div>
+
+            <!-- 刻印ターゲット枠（ROI） -->
+            <div id="target-box" class="w-48 h-24 sm:w-56 sm:h-28 border-4 border-dashed target-standby rounded-xl relative flex items-center justify-center transition-colors duration-200">
+                <!-- 中心の十字線（位置合わせ用） -->
+                <div class="w-4 h-[1px] bg-white/50"></div>
+                <div class="h-4 w-[1px] bg-white/50 absolute"></div>
+                <!-- 四隅のマーカー -->
+                <span class="absolute -top-5 left-0 text-[10px] font-mono text-white/80 bg-black/50 px-1 rounded">TARGET AREA</span>
+            </div>
+
+            <!-- 下部リアルタイム判定バナー -->
+            <div id="result-banner" class="mt-5 px-6 py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700 shadow-lg flex items-center gap-3 transition-all duration-150">
+                <span id="result-icon" class="text-2xl">⏳</span>
+                <div>
+                    <div id="result-text" class="text-xl font-black tracking-wider text-slate-300">未登録（待機中）</div>
+                    <div id="score-text" class="text-xs font-mono text-slate-400">一致度: -- %</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- カメラ未起動・エラー時のメッセージ -->
+        <div id="camera-error" class="hidden absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-6 text-center z-20">
+            <div class="text-4xl mb-3">📷</div>
+            <h2 class="text-lg font-bold text-white mb-2">カメラを起動できません</h2>
+            <p id="error-detail" class="text-xs text-slate-400 mb-4 leading-relaxed">
+                Android Chromeのカメラ許可が必要です。また、HTMLファイルを直接開いた場合（file://）はブラウザの制限でカメラがブロックされるため、簡易サーバー（HTTPS / localhost）経由で開いてください。
+            </p>
+            <button onclick="startCamera()" class="px-5 py-2.5 bg-sky-500 hover:bg-sky-600 text-white font-bold rounded-xl text-sm shadow-lg">
+                再試行する
+            </button>
+        </div>
+    </div>
+
+    <!-- 画像処理モニター（マスター画像 vs 現在のエッジ強調画像） -->
+    <div class="grid grid-cols-2 gap-3 mt-3">
+        <!-- 現在の枠内（エッジ強調・凹凸抽出） -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex flex-col items-center">
+            <div class="w-full flex justify-between items-center mb-1.5">
+                <span class="text-[11px] font-bold text-slate-300">現在のスキャン（凹凸強調）</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">LIVE</span>
+            </div>
+            <canvas id="canvas-live" width="160" height="80" class="w-full h-16 bg-black rounded-lg border border-slate-700 object-contain"></canvas>
+        </div>
+
+        <!-- 登録された正解（マスター） -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex flex-col items-center">
+            <div class="w-full flex justify-between items-center mb-1.5">
+                <span class="text-[11px] font-bold text-slate-300">正解マスター（基準）</span>
+                <button id="btn-clear-master" class="text-[10px] text-rose-400 hover:underline hidden">クリア</button>
+            </div>
+            <div id="master-placeholder" class="w-full h-16 bg-slate-950 rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">
+                未登録
+            </div>
+            <canvas id="canvas-master" width="160" height="80" class="hidden w-full h-16 bg-black rounded-lg border border-sky-500/50 object-contain"></canvas>
+        </div>
+    </div>
+
+    <!-- コントロールパネル -->
+    <div class="mt-3 bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
+        <!-- マスター登録ボタン -->
+        <button id="btn-register" class="w-full py-3.5 px-4 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 active:scale-[0.99] text-white font-bold rounded-xl shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2 transition text-sm sm:text-base">
+            <span>🎯</span>
+            <span>現在の枠内を「正解刻印」として登録</span>
+        </button>
+
+        <!-- 詳細設定（しきい値・ズーム・音声） -->
+        <div class="pt-2 border-t border-slate-800 space-y-3">
+            <!-- 合格ライン（しきい値） -->
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-slate-400 font-medium">OK判定の厳しさ（一致度しきい値）</span>
+                    <span id="threshold-val" class="font-mono font-bold text-sky-400">68%</span>
+                </div>
+                <input type="range" id="slider-threshold" min="40" max="90" value="68" class="w-full">
+            </div>
+
+            <!-- デジタルズーム（小さい刻印拡大用） -->
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-slate-400 font-medium">拡大ズーム（極小刻印用）</span>
+                    <span id="zoom-val" class="font-mono font-bold text-emerald-400">1.5x</span>
+                </div>
+                <input type="range" id="slider-zoom" min="1.0" max="4.0" step="0.1" value="1.5" class="w-full">
+            </div>
+
+            <!-- オプションスイッチ -->
+            <div class="flex items-center justify-between pt-1">
+                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input type="checkbox" id="chk-sound" checked class="w-4 h-4 rounded accent-sky-500">
+                    <span>OK時にビープ音で知らせる</span>
+                </label>
+                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input type="checkbox" id="chk-green-mode" checked class="w-4 h-4 rounded accent-emerald-500">
+                    <span>蛍光・半透明樹脂モード</span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- 処理用隠しキャンバス -->
+    <canvas id="canvas-proc" class="hidden"></canvas>
+
+    <script>
+        /**
+         * リアルタイム刻印検査エンジン
+         * - 撮影不要でビデオストリームから毎フレームROI（ターゲット枠）を抽出
+         * - 半透明樹脂（蛍光グリーン等）の凹凸エッジを強調
+         * - 位置ズレ・微少回転を吸収するスライド相関マッチング（NCCベース）を実行
+         */
+
+        const video = document.getElementById('video');
+        const canvasLive = document.getElementById('canvas-live');
+        const ctxLive = canvasLive.getContext('2d', { willReadFrequently: true });
+        const canvasMaster = document.getElementById('canvas-master');
+        const ctxMaster = canvasMaster.getContext('2d', { willReadFrequently: true });
+        const canvasProc = document.getElementById('canvas-proc');
+        const ctxProc = canvasProc.getContext('2d', { willReadFrequently: true });
+
+        // UI要素
+        const targetBox = document.getElementById('target-box');
+        const resultBanner = document.getElementById('result-banner');
+        const resultIcon = document.getElementById('result-icon');
+        const resultText = document.getElementById('result-text');
+        const scoreText = document.getElementById('score-text');
+        const guideBadge = document.getElementById('guide-badge');
+        const masterPlaceholder = document.getElementById('master-placeholder');
+        const btnRegister = document.getElementById('btn-register');
+        const btnClearMaster = document.getElementById('btn-clear-master');
+        const btnTorch = document.getElementById('btn-torch');
+        const btnFocus = document.getElementById('btn-focus');
+        const btnSwitchCam = document.getElementById('btn-switch-cam');
+        const lensSelectorBar = document.getElementById('lens-selector-bar');
+        const lensButtons = document.getElementById('lens-buttons');
+        const sliderThreshold = document.getElementById('slider-threshold');
+// ... existing code ... -->
+        // 状態管理変数
+        let currentStream = null;
+        let videoDevices = [];
+        let currentDeviceIndex = 0;
+        let useFrontCamera = false;
+        let torchOn = false;
+        let wakeLock = null;
+        let masterFeatures = null; // 登録されたマスターのエッジ特徴配列（Float32Array）
+// ... existing code ... -->
+        // Android用：画面スリープ防止（Wake Lock API）
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator && !wakeLock) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (e) {
+                console.warn('WakeLock failed:', e);
+            }
+        }
+
+        // Androidの複数背面カメラ（標準・広角・マクロ等）の一覧を取得
+        async function enumerateBackCameras() {
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const videoInputs = devices.filter(d => d.kind === 'videoinput');
+                // 背面カメラらしいものを抽出（ラベルが取得できる場合）
+                const backCams = videoInputs.filter(d => 
+                    !d.label.toLowerCase().includes('front') && 
+                    !d.label.includes('前面')
+                );
+                videoDevices = backCams.length > 0 ? backCams : videoInputs;
+
+                if (videoDevices.length > 1) {
+                    lensSelectorBar.classList.remove('hidden');
+                    lensButtons.innerHTML = '';
+                    videoDevices.forEach((dev, idx) => {
+                        const btn = document.createElement('button');
+                        btn.textContent = `レンズ ${idx + 1}`;
+                        btn.className = `px-2.5 py-1 rounded text-[11px] font-semibold border transition ${
+                            idx === currentDeviceIndex 
+                            ? 'bg-sky-500 text-white border-sky-400' 
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`;
+                        btn.onclick = () => {
+                            currentDeviceIndex = idx;
+                            startCamera(dev.deviceId);
+                        };
+                        lensButtons.appendChild(btn);
+                    });
+                }
+            } catch (e) {
+                console.warn('Enumerate devices failed:', e);
+            }
+        }
+
+        // カメラ起動処理（Android Chrome最適化）
+        async function startCamera(specificDeviceId = null) {
+            document.getElementById('camera-error').classList.add('hidden');
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+
+            const videoConstraints = {
+                width: { ideal: 1920 },
+                height: { ideal: 1080 },
+                focusMode: { ideal: 'continuous' }
+            };
+
+            if (specificDeviceId) {
+                videoConstraints.deviceId = { exact: specificDeviceId };
+            } else {
+                videoConstraints.facingMode = useFrontCamera ? 'user' : { ideal: 'environment' };
+            }
+
+            const constraints = {
+                audio: false,
+                video: videoConstraints
+            };
+
+            try {
+                currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+                video.srcObject = currentStream;
+                requestWakeLock();
+
+                // 初回権限取得後にレンズ一覧を更新
+                if (videoDevices.length === 0) {
+                    await enumerateBackCameras();
+                } else {
+                    // ボタンのアクティブ表示更新
+                    Array.from(lensButtons.children).forEach((btn, idx) => {
+                        btn.className = `px-2.5 py-1 rounded text-[11px] font-semibold border transition ${
+                            idx === currentDeviceIndex 
+                            ? 'bg-sky-500 text-white border-sky-400' 
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`;
+                    });
+                }
+
+                // ライト（トーチ）機能のサポート確認
+                const track = currentStream.getVideoTracks()[0];
+                const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+                if (capabilities.torch) {
+                    btnTorch.classList.remove('hidden');
+                } else {
+                    btnTorch.classList.add('hidden');
+                }
+
+                // ハードウェアズーム対応確認
+                if (capabilities.zoom) {
+                    sliderZoom.min = capabilities.zoom.min || 1.0;
+                    sliderZoom.max = Math.min(capabilities.zoom.max || 4.0, 5.0);
+                    sliderZoom.step = capabilities.zoom.step || 0.1;
+                }
+
+                video.onloadedmetadata = () => {
+                    video.play();
+                    applyZoom(digitalZoom);
+                    if (!isProcessing) {
+                        isProcessing = true;
+                        requestAnimationFrame(processLoop);
+                    }
+                };
+            } catch (err) {
+                console.error('Camera Error:', err);
+                document.getElementById('camera-error').classList.remove('hidden');
+                document.getElementById('error-detail').textContent = 
+                    `カメラにアクセスできませんでした (${err.name})。AndroidのChromeで開いているか、HTTPS環境か確認してください。`;
+            }
+        }
+// ... existing code ... -->
+        // カメラ切替（複数背面レンズがある場合は順番に切り替え）
+        btnSwitchCam.addEventListener('click', () => {
+            if (videoDevices.length > 1) {
+                currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
+                startCamera(videoDevices[currentDeviceIndex].deviceId);
+            } else {
+                useFrontCamera = !useFrontCamera;
+                startCamera();
+            }
+        });
+
+        // Android用：手動ピント再調整（オートフォーカス再トリガー）
+        btnFocus.addEventListener('click', async () => {
+            if (!currentStream) return;
+            const track = currentStream.getVideoTracks()[0];
+            try {
+                await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+                setTimeout(async () => {
+                    await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+                }, 400);
+                btnFocus.classList.add('bg-sky-600', 'text-white');
+                setTimeout(() => btnFocus.classList.remove('bg-sky-600', 'text-white'), 400);
+            } catch (e) {
+                console.warn('Focus trigger not supported on this lens:', e);
+            }
+        });
+
+        // 画面タップでもピント調整＆スリープ防止再取得
+        video.parentElement.addEventListener('click', () => {
+            requestWakeLock();
+            btnFocus.click();
+        });
+
+        // スライダーイベント
+        sliderThreshold.addEventListener('input', (e) => {
+            threshold = parseInt(e.target.value, 10);
+            thresholdVal.textContent = `${threshold}%`;
+        });
+
+        sliderZoom.addEventListener('input', (e) => {
+            applyZoom(e.target.value);
+        });
+
+        /**
+         * 画像前処理：樹脂刻印の凹凸エッジ抽出
+         * 1. グリーンチャンネル優先または輝度抽出
+         * 2. ガウシアン風平滑化（微細ノイズ除去）
+         * 3. ソーベルフィルタ（エッジ強度算出）＋コントラスト正規化
+         */
+        function extractEdgeFeatures(imageData, width, height) {
+            const data = imageData.data;
+            const gray = new Float32Array(width * height);
+            const useGreen = chkGreenMode.checked;
+
+            // 1. チャンネル抽出
+            for (let i = 0; i < width * height; i++) {
+                const idx = i * 4;
+                if (useGreen) {
+                    // 蛍光グリーン・半透明樹脂はGチャンネルに凹凸のコントラストが集まりやすい
+                    gray[i] = data[idx + 1] * 0.7 + data[idx] * 0.15 + data[idx + 2] * 0.15;
+                } else {
+                    gray[i] = data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114;
+                }
+            }
+
+            // 2. 3x3 軽度平滑化（カメラノイズ低減）
+            const blur = new Float32Array(width * height);
+            for (let y = 1; y < height - 1; y++) {
+                for (let x = 1; x < width - 1; x++) {
+                    const i = y * width + x;
+                    blur[i] = (
+                        gray[i - width - 1] + 2 * gray[i - width] + gray[i - width + 1] +
+                        2 * gray[i - 1]     + 4 * gray[i]         + 2 * gray[i + 1] +
+                        gray[i + width - 1] + 2 * gray[i + width] + gray[i + width + 1]
+                    ) / 16.0;
+                }
+            }
+
+            // 3. ソーベルフィルタ（凹凸エッジ抽出）
+            const edge = new Float32Array(width * height);
+            let maxVal = 1.0;
+            for (let y = 1; y < height - 1; y++) {
+                for (let x = 1; x < width - 1; x++) {
+                    const i = y * width + x;
+                    const gx = (
+                        -blur[i - width - 1] + blur[i - width + 1] +
+                        -2 * blur[i - 1]     + 2 * blur[i + 1] +
+                        -blur[i + width - 1] + blur[i + width + 1]
+                    );
+                    const gy = (
+                        -blur[i - width - 1] - 2 * blur[i - width] - blur[i - width + 1] +
+                        blur[i + width - 1]  + 2 * blur[i + width] + blur[i + width + 1]
+                    );
+                    const mag = Math.sqrt(gx * gx + gy * gy);
+                    edge[i] = mag;
+                    if (mag > maxVal) maxVal = mag;
+                }
+            }
+
+            // コントラスト正規化（0〜255スケールへ）
+            const norm = new Float32Array(width * height);
+            const scale = 255.0 / Math.max(maxVal * 0.85, 20.0);
+            for (let i = 0; i < width * height; i++) {
+                let v = edge[i] * scale;
+                // 弱い背景ノイズをカット（しきい値処理）
+                norm[i] = v < 35 ? 0 : Math.min(255, v);
+            }
+
+            return norm;
+        }
+
+        // 特徴配列をCanvasに描画（視覚確認用）
+        function renderFeaturesToCanvas(features, ctx, width, height) {
+            const imgData = ctx.createImageData(width, height);
+            for (let i = 0; i < width * height; i++) {
+                const v = features[i];
+                const idx = i * 4;
+                // 刻印エッジをシアン/ホワイト系で視認性高く描画
+                imgData.data[idx] = v * 0.4;     // R
+                imgData.data[idx + 1] = v;       // G
+                imgData.data[idx + 2] = v * 0.9; // B
+                imgData.data[idx + 3] = 255;     // A
+            }
+            ctx.putImageData(imgData, 0, 0);
+        }
+
+        /**
+         * 位置ズレ許容・正規化相互相関（NCC）マッチング
+         * 手持ちカメラの微細なブレ（上下左右±数ピクセル）を吸収して最大一致度を計算
+         */
+        function computeBestMatchScore(liveFeat, masterFeat, width, height) {
+            // 中央の有効領域（マージンを除いたコア部分）を比較対象にする
+            const marginX = 16;
+            const marginY = 10;
+            const coreW = width - marginX * 2;
+            const coreH = height - marginY * 2;
+
+            // マスター側の平均と標準偏差を事前計算
+            let sumM = 0;
+            let count = coreW * coreH;
+            for (let y = marginY; y < height - marginY; y++) {
+                for (let x = marginX; x < width - marginX; x++) {
+                    sumM += masterFeat[y * width + x];
+                }
+            }
+            const meanM = sumM / count;
+
+            let varM = 0;
+            for (let y = marginY; y < height - marginY; y++) {
+                for (let x = marginX; x < width - marginX; x++) {
+                    const diff = masterFeat[y * width + x] - meanM;
+                    varM += diff * diff;
+                }
+            }
+            if (varM < 1000) return 0; // マスターが真っ黒（エッジなし）の場合
+
+            let bestScore = 0;
+
+            // 上下左右にシフトしながら最大一致度を探索（ステップ2pxで高速化）
+            const shiftRangeX = 12;
+            const shiftRangeY = 8;
+
+            for (let dy = -shiftRangeY; dy <= shiftRangeY; dy += 2) {
+                for (let dx = -shiftRangeX; dx <= shiftRangeX; dx += 2) {
+                    let sumL = 0;
+                    for (let y = marginY; y < height - marginY; y++) {
+                        const ly = y + dy;
+                        for (let x = marginX; x < width - marginX; x++) {
+                            sumL += liveFeat[ly * width + (x + dx)];
+                        }
+                    }
+                    const meanL = sumL / count;
+
+                    let num = 0;
+                    let varL = 0;
+                    for (let y = marginY; y < height - marginY; y++) {
+                        const ly = y + dy;
+                        for (let x = marginX; x < width - marginX; x++) {
+                            const mDiff = masterFeat[y * width + x] - meanM;
+                            const lDiff = liveFeat[ly * width + (x + dx)] - meanL;
+                            num += mDiff * lDiff;
+                            varL += lDiff * lDiff;
+                        }
+                    }
+
+                    if (varL > 1000) {
+                        const ncc = num / Math.sqrt(varM * varL);
+                        if (ncc > bestScore) {
+                            bestScore = ncc;
+                        }
+                    }
+                }
+            }
+
+            // 0〜100%にスケーリング
+            return Math.max(0, Math.min(100, Math.round(bestScore * 100)));
+        }
+
+        // ビデオ映像からターゲット枠（ROI）のピクセルデータを切り出す
+        function captureRoiImageData() {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            if (!vw || !vh) return null;
+
+            // 画面上の表示アスペクト比とターゲット枠の比率から切り出し座標を計算
+            const container = video.parentElement.getBoundingClientRect();
+            const box = targetBox.getBoundingClientRect();
+
+            // CSSズーム補正
+            const track = currentStream ? currentStream.getVideoTracks()[0] : null;
+            const caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
+            const effectiveCssZoom = caps.zoom ? 1.0 : digitalZoom;
+
+            // object-fit: cover のスケーリング計算
+            const videoRatio = vw / vh;
+            const containerRatio = container.width / container.height;
+            let renderW, renderH, offsetX, offsetY;
+
+            if (containerRatio > videoRatio) {
+                renderW = container.width;
+                renderH = container.width / videoRatio;
+                offsetX = 0;
+                offsetY = (container.height - renderH) / 2;
+            } else {
+                renderH = container.height;
+                renderW = container.height * videoRatio;
+                offsetX = (container.width - renderW) / 2;
+                offsetY = 0;
+            }
+
+            // ターゲット枠の中心とサイズ（コンテナ基準）
+            const boxCenterX = (box.left - container.left) + box.width / 2;
+            const boxCenterY = (box.top - container.top) + box.height / 2;
+
+            // CSSズームを考慮してビデオ実座標へ変換
+            const normCenterX = ((boxCenterX - container.width / 2) / effectiveCssZoom + container.width / 2 - offsetX) / renderW;
+            const normCenterY = ((boxCenterY - container.height / 2) / effectiveCssZoom + container.height / 2 - offsetY) / renderH;
+            const normW = (box.width / effectiveCssZoom) / renderW;
+            const normH = (box.height / effectiveCssZoom) / renderH;
+
+            const sx = Math.max(0, (normCenterX - normW / 2) * vw);
+            const sy = Math.max(0, (normCenterY - normH / 2) * vh);
+            const sw = Math.min(vw - sx, normW * vw);
+            const sh = Math.min(vh - sy, normH * vh);
+
+            if (sw <= 0 || sh <= 0) return null;
+
+            canvasProc.width = PROC_W;
+            canvasProc.height = PROC_H;
+            ctxProc.drawImage(video, sx, sy, sw, sh, 0, 0, PROC_W, PROC_H);
+            return ctxProc.getImageData(0, 0, PROC_W, PROC_H);
+        }
+
+        // マスター登録ボタン処理
+        btnRegister.addEventListener('click', () => {
+            const roiData = captureRoiImageData();
+            if (!roiData) return;
+
+            masterFeatures = extractEdgeFeatures(roiData, PROC_W, PROC_H);
+            renderFeaturesToCanvas(masterFeatures, ctxMaster, PROC_W, PROC_H);
+
+            masterPlaceholder.classList.add('hidden');
+            canvasMaster.classList.remove('hidden');
+            btnClearMaster.classList.remove('hidden');
+
+            guideBadge.textContent = '検査中：キャップをかざして刻印を合わせてください';
+            guideBadge.className = 'mb-4 px-3 py-1 rounded-full bg-emerald-950/90 backdrop-blur-sm text-xs font-bold text-emerald-300 border border-emerald-500/40';
+            
+            playBeep();
+        });
+
+        // マスタークリア処理
+        btnClearMaster.addEventListener('click', () => {
+            masterFeatures = null;
+            masterPlaceholder.classList.remove('hidden');
+            canvasMaster.classList.add('hidden');
+            btnClearMaster.classList.add('hidden');
+
+            targetBox.className = 'w-48 h-24 sm:w-56 sm:h-28 border-4 border-dashed target-standby rounded-xl relative flex items-center justify-center transition-colors duration-200';
+            resultBanner.className = 'mt-5 px-6 py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700 shadow-lg flex items-center gap-3';
+            resultIcon.textContent = '⏳';
+            resultText.textContent = '未登録（待機中）';
+            resultText.className = 'text-xl font-black tracking-wider text-slate-300';
+            scoreText.textContent = '一致度: -- %';
+            guideBadge.textContent = 'キャップのフチの刻印を枠内に合わせてください';
+        });
+
+        // リアルタイム判定ループ（約12fpsで安定動作）
+        let lastFrameTime = 0;
+        function processLoop(timestamp) {
+            if (timestamp - lastFrameTime > 80) { // 約80ms間隔
+                lastFrameTime = timestamp;
+
+                const roiData = captureRoiImageData();
+                if (roiData) {
+                    const liveFeatures = extractEdgeFeatures(roiData, PROC_W, PROC_H);
+                    renderFeaturesToCanvas(liveFeatures, ctxLive, PROC_W, PROC_H);
+
+                    if (masterFeatures) {
+                        const score = computeBestMatchScore(liveFeatures, masterFeatures, PROC_W, PROC_H);
+                        scoreText.textContent = `一致度: ${score}% (基準: ${threshold}%)`;
+
+                        if (score >= threshold) {
+                            // OK判定
+                            targetBox.classList.remove('target-standby', 'target-ng');
+                            targetBox.classList.add('target-ok');
+                            resultBanner.className = 'mt-5 px-6 py-2 rounded-2xl bg-emerald-950/95 backdrop-blur-md border-2 border-emerald-400 shadow-lg shadow-emerald-500/30 flex items-center gap-3 scale-105 transition-all duration-150';
+                            resultIcon.textContent = '✅';
+                            resultText.textContent = 'OK（刻印一致）';
+                            resultText.className = 'text-xl font-black tracking-wider text-emerald-400';
+
+                            // 連続ビープ防止（1.5秒間隔）
+                            if (timestamp - lastOkTime > 1500) {
+                                playBeep();
+                                lastOkTime = timestamp;
+                            }
+                        } else {
+                            // NG（不一致・探索中）
+                            targetBox.classList.remove('target-standby', 'target-ok');
+                            targetBox.classList.add('target-ng');
+                            resultBanner.className = 'mt-5 px-6 py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-rose-500/50 shadow-lg flex items-center gap-3 transition-all duration-150';
+                            resultIcon.textContent = '🔍';
+                            resultText.textContent = '不一致 / 探索中';
+                            resultText.className = 'text-xl font-black tracking-wider text-rose-400';
+                        }
+                    }
+                }
+            }
+            requestAnimationFrame(processLoop);
+        }
+
+        // ページ読み込み時にカメラ自動起動
+        window.addEventListener('DOMContentLoaded', () => {
+            startCamera();
+        });
+    </script>
+</body>
+</html>
