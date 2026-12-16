@@ -1,0 +1,1158 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>360°全周リアルタイム刻印検査システム</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Noto Sans JP -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .camera-container {
+            position: relative;
+            width: 100%;
+            height: 52vh;
+            min-height: 310px;
+            background-color: #000;
+            overflow: hidden;
+            border-radius: 1rem;
+        }
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        @keyframes pulse-border {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+            50% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+        }
+        .target-ok {
+            border-color: #22c55e !important;
+            animation: pulse-border 1.5s infinite;
+        }
+        .target-ng {
+            border-color: #ef4444 !important;
+        }
+        .target-standby {
+            border-color: #38bdf8 !important;
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -6px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            cursor: pointer;
+            background: #334155;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="flex flex-col min-h-screen p-3 sm:p-5 max-w-2xl mx-auto">
+
+    <!-- ヘッダー -->
+    <header class="flex items-center justify-between mb-2.5">
+        <div>
+            <h1 class="text-base sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+                刻印リアルタイム検査
+            </h1>
+            <p class="text-[11px] text-slate-400">360°全周自動探索 ＆ ピンポイント判定</p>
+        </div>
+        <div class="flex gap-1.5">
+            <button id="btn-torch" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700 text-amber-300 transition hidden">
+                🔦 ライト
+            </button>
+            <button id="btn-focus" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700 text-sky-300 transition">
+                🔍 ピント
+            </button>
+            <button id="btn-switch-cam" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700 text-slate-200 transition">
+                🔄 切替
+            </button>
+        </div>
+    </header>
+
+    <!-- 検査モード切替タブ -->
+    <div class="grid grid-cols-2 gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 mb-2.5">
+        <button id="tab-mode-circle" class="py-2 px-3 rounded-lg text-xs font-bold bg-sky-600 text-white shadow transition flex items-center justify-center gap-1.5">
+            <span>⭕</span>
+            <span>全周360°モード（回転フリー）</span>
+        </button>
+        <button id="tab-mode-box" class="py-2 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition flex items-center justify-center gap-1.5">
+            <span>⬜</span>
+            <span>四角枠モード（一点集中）</span>
+        </button>
+    </div>
+
+    <!-- Android用：レンズ選択バー -->
+    <div id="lens-selector-bar" class="hidden mb-2 flex items-center gap-2 overflow-x-auto pb-1">
+        <span class="text-[11px] text-slate-400 whitespace-nowrap">背面レンズ:</span>
+        <div id="lens-buttons" class="flex gap-1.5"></div>
+    </div>
+
+    <!-- メインカメラビュー -->
+    <div class="camera-container shadow-2xl border border-slate-800 relative">
+        <video id="video" autoplay playsinline muted></video>
+        
+        <!-- カメラ手動起動ボタン（自動起動しなかった場合用） -->
+        <div id="start-overlay" class="absolute inset-0 bg-slate-900/85 flex flex-col items-center justify-center p-4 z-10">
+            <button onclick="startCamera()" class="px-6 py-3.5 bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-bold rounded-2xl shadow-xl flex items-center gap-2 text-base transition">
+                <span>📷</span>
+                <span>カメラを起動する</span>
+            </button>
+            <p class="text-xs text-slate-400 mt-3 text-center">※ブラウザのカメラ許可ポップアップが出たら「許可」を押してください</p>
+        </div>
+
+        <!-- ガイドオーバーレイ -->
+        <div class="absolute inset-0 pointer-events-none flex flex-col items-center justify-between py-3 z-10">
+            <div id="guide-badge" class="relative z-20 px-3 py-1 rounded-full bg-slate-900/85 backdrop-blur-sm text-[11px] sm:text-xs font-medium text-sky-300 border border-sky-500/30 text-center max-w-[92%]">
+                登録時：刻印をリングの「真上（12時方向）」に合わせてください
+            </div>
+
+            <!-- ① 全周360°ドーナツガイド（Canvas描画） -->
+            <canvas id="overlay-circle-canvas" class="w-full h-full absolute inset-0 z-10 pointer-events-none"></canvas>
+
+            <!-- ② 四角枠ガイド（四角モード時のみ表示） -->
+            <div id="target-box" class="hidden relative z-10 w-48 h-24 sm:w-56 sm:h-28 border-4 border-dashed target-standby rounded-xl flex items-center justify-center transition-colors duration-200 my-auto">
+                <div class="w-4 h-[1px] bg-white/50"></div>
+                <div class="h-4 w-[1px] bg-white/50 absolute"></div>
+                <span class="absolute -top-5 left-0 text-[10px] font-mono text-white/80 bg-black/50 px-1 rounded">TARGET AREA</span>
+            </div>
+
+            <!-- 判定結果バナー -->
+            <div id="result-banner" class="relative z-20 px-5 py-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700 shadow-lg flex items-center gap-3 transition-all duration-150">
+                <span id="result-icon" class="text-xl sm:text-2xl">⏳</span>
+                <div>
+                    <div id="result-text" class="text-lg sm:text-xl font-black tracking-wider text-slate-300">未登録（待機中）</div>
+                    <div id="score-text" class="text-[11px] font-mono text-slate-400">一致度: -- %</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- カメラエラー時のメッセージ -->
+        <div id="camera-error" class="hidden absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-6 text-center z-20">
+            <div class="text-4xl mb-3">📷</div>
+            <h2 class="text-lg font-bold text-white mb-2">カメラを起動できません</h2>
+            <p id="error-detail" class="text-xs text-slate-400 mb-4 leading-relaxed">
+                カメラの許可が必要です。アドレスバー左側の設定アイコンからカメラを「許可」にしてください。
+            </p>
+            <button onclick="startCamera()" class="px-5 py-2.5 bg-sky-500 hover:bg-sky-600 text-white font-bold rounded-xl text-sm shadow-lg">
+                再試行する
+            </button>
+        </div>
+    </div>
+
+    <!-- 画像処理モニター -->
+    <div class="grid grid-cols-2 gap-2.5 mt-2.5">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+            <div class="w-full flex justify-between items-center mb-1">
+                <span id="live-monitor-label" class="text-[10px] font-bold text-slate-300">全周展開スキャン（360°）</span>
+                <span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-mono">LIVE</span>
+            </div>
+            <canvas id="canvas-live" width="240" height="48" class="w-full h-14 bg-black rounded-lg border border-slate-700 object-contain"></canvas>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+            <div class="w-full flex justify-between items-center mb-1">
+                <span class="text-[10px] font-bold text-slate-300">正解マスター（基準）</span>
+                <button id="btn-clear-master" class="text-[10px] text-rose-400 hover:underline hidden">クリア</button>
+            </div>
+            <div id="master-placeholder" class="w-full h-14 bg-slate-950 rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">
+                未登録
+            </div>
+            <canvas id="canvas-master" width="120" height="48" class="hidden w-full h-14 bg-black rounded-lg border border-sky-500/50 object-contain"></canvas>
+        </div>
+    </div>
+
+    <!-- コントロールパネル -->
+    <div class="mt-2.5 bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2.5">
+        <button id="btn-register" class="w-full py-3 px-4 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 active:scale-[0.99] text-white font-bold rounded-xl shadow-lg shadow-sky-500/20 flex items-center justify-center gap-2 transition text-sm sm:text-base">
+            <span>🎯</span>
+            <span id="btn-register-text">12時位置（上枠）の刻印を「正解」登録</span>
+        </button>
+
+        <div class="pt-2 border-t border-slate-800 space-y-2.5">
+            <!-- 全周リング半径スライダー（全周モード時のみ表示） -->
+            <div id="ring-size-control">
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-sky-300 font-medium">⭕ 円周リングの大きさ（キャップのフチに合わせる）</span>
+                    <span id="ring-radius-val" class="font-mono font-bold text-sky-400">68%</span>
+                </div>
+                <input type="range" id="slider-ring-radius" min="35" max="90" value="68" class="w-full">
+            </div>
+
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-slate-400 font-medium">OK判定の厳しさ（一致度しきい値）</span>
+                    <span id="threshold-val" class="font-mono font-bold text-sky-400">65%</span>
+                </div>
+                <input type="range" id="slider-threshold" min="40" max="90" value="65" class="w-full">
+            </div>
+
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-slate-400 font-medium">拡大ズーム（極小刻印用）</span>
+                    <span id="zoom-val" class="font-mono font-bold text-emerald-400">1.5x</span>
+                </div>
+                <input type="range" id="slider-zoom" min="1.0" max="4.0" step="0.1" value="1.5" class="w-full">
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input type="checkbox" id="chk-sound" checked class="w-4 h-4 rounded accent-sky-500">
+                    <span>OK時にビープ音で知らせる</span>
+                </label>
+                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input type="checkbox" id="chk-green-mode" checked class="w-4 h-4 rounded accent-emerald-500">
+                    <span>蛍光・半透明樹脂モード</span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="canvas-proc" class="hidden"></canvas>
+
+    <script>
+        const video = document.getElementById('video');
+        const overlayCircleCanvas = document.getElementById('overlay-circle-canvas');
+        const ctxOverlay = overlayCircleCanvas.getContext('2d');
+        const canvasLive = document.getElementById('canvas-live');
+        const ctxLive = canvasLive.getContext('2d', { willReadFrequently: true });
+        const canvasMaster = document.getElementById('canvas-master');
+        const ctxMaster = canvasMaster.getContext('2d', { willReadFrequently: true });
+        const canvasProc = document.getElementById('canvas-proc');
+        const ctxProc = canvasProc.getContext('2d', { willReadFrequently: true });
+
+        const tabModeCircle = document.getElementById('tab-mode-circle');
+        const tabModeBox = document.getElementById('tab-mode-box');
+        const targetBox = document.getElementById('target-box');
+        const ringSizeControl = document.getElementById('ring-size-control');
+        const liveMonitorLabel = document.getElementById('live-monitor-label');
+
+        const resultBanner = document.getElementById('result-banner');
+        const resultIcon = document.getElementById('result-icon');
+        const resultText = document.getElementById('result-text');
+        const scoreText = document.getElementById('score-text');
+        const guideBadge = document.getElementById('guide-badge');
+        const masterPlaceholder = document.getElementById('master-placeholder');
+        const startOverlay = document.getElementById('start-overlay');
+        const btnRegister = document.getElementById('btn-register');
+        const btnRegisterText = document.getElementById('btn-register-text');
+        const btnClearMaster = document.getElementById('btn-clear-master');
+        const btnTorch = document.getElementById('btn-torch');
+        const btnFocus = document.getElementById('btn-focus');
+        const btnSwitchCam = document.getElementById('btn-switch-cam');
+        const lensSelectorBar = document.getElementById('lens-selector-bar');
+        const lensButtons = document.getElementById('lens-buttons');
+        
+        const sliderRingRadius = document.getElementById('slider-ring-radius');
+        const ringRadiusVal = document.getElementById('ring-radius-val');
+        const sliderThreshold = document.getElementById('slider-threshold');
+        const thresholdVal = document.getElementById('threshold-val');
+        const sliderZoom = document.getElementById('slider-zoom');
+        const zoomVal = document.getElementById('zoom-val');
+        const chkSound = document.getElementById('chk-sound');
+        const chkGreenMode = document.getElementById('chk-green-mode');
+
+        // モード状態 ('circle' = 全周360°モード, 'box' = 四角枠モード)
+        let inspectMode = 'circle';
+
+        // 四角モード用解像度
+        const BOX_W = 160;
+        const BOX_H = 80;
+
+        // 全周360°モード用解像度（1周 = 240ステップ(1.5°刻み), リング幅 = 44px）
+        const POLAR_W = 240;
+        const POLAR_H = 44;
+        // マスターとして切り出す角度幅（約90度分 = 60ステップ）
+        const MASTER_ARC_W = 64;
+
+        let currentStream = null;
+        let videoDevices = [];
+        let currentDeviceIndex = 0;
+        let useFrontCamera = false;
+        let torchOn = false;
+        let wakeLock = null;
+        let masterFeatures = null;
+        let threshold = 65;
+        let digitalZoom = 1.5;
+        let ringRadiusPct = 68; // コンテナ短辺に対する半径割合(%)
+        let isProcessing = false;
+        let hasBeepedForCurrentOk = false; // 現在のOK状態に対して既に1回鳴らしたかのフラグ
+        let ngStreakFrames = 0; // 一度キャップが外れた（NGが数フレーム続いた）判定用
+        let audioCtx = null;
+
+        // 現在の判定状態（オーバーレイ描画用）
+        let currentMatchState = 'standby'; // 'standby' | 'ok' | 'ng'
+        let detectedAngleDeg = 0; // 全周モードで一致が見つかった角度(0〜360, 上=0)
+
+        function playBeep() {
+            if (!chkSound.checked) return;
+            try {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1046.5, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.12);
+            } catch (e) {
+                console.warn('Audio error:', e);
+            }
+        }
+
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator && !wakeLock) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (e) {
+                console.warn('WakeLock failed:', e);
+            }
+        }
+
+        // モード切替ハンドラ
+        function setInspectMode(mode) {
+            inspectMode = mode;
+            clearMasterData();
+
+            if (mode === 'circle') {
+                tabModeCircle.className = 'py-2 px-3 rounded-lg text-xs font-bold bg-sky-600 text-white shadow transition flex items-center justify-center gap-1.5';
+                tabModeBox.className = 'py-2 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition flex items-center justify-center gap-1.5';
+                overlayCircleCanvas.classList.remove('hidden');
+                targetBox.classList.add('hidden');
+                ringSizeControl.classList.remove('hidden');
+                liveMonitorLabel.textContent = '全周展開スキャン（360°）';
+                btnRegisterText.textContent = '12時位置（上枠）の刻印を「正解」登録';
+                guideBadge.textContent = '登録時：刻印をリングの「真上（12時方向）」に合わせてください';
+                canvasLive.width = POLAR_W;
+                canvasLive.height = POLAR_H;
+                canvasMaster.width = MASTER_ARC_W;
+                canvasMaster.height = POLAR_H;
+            } else {
+                tabModeBox.className = 'py-2 px-3 rounded-lg text-xs font-bold bg-sky-600 text-white shadow transition flex items-center justify-center gap-1.5';
+                tabModeCircle.className = 'py-2 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition flex items-center justify-center gap-1.5';
+                overlayCircleCanvas.classList.add('hidden');
+                targetBox.classList.remove('hidden');
+                ringSizeControl.classList.add('hidden');
+                liveMonitorLabel.textContent = '現在のスキャン（凹凸強調）';
+                btnRegisterText.textContent = '現在の枠内を「正解刻印」として登録';
+                guideBadge.textContent = 'キャップのフチの刻印を枠内に合わせてください';
+                canvasLive.width = BOX_W;
+                canvasLive.height = BOX_H;
+                canvasMaster.width = BOX_W;
+                canvasMaster.height = BOX_H;
+            }
+        }
+
+        tabModeCircle.addEventListener('click', () => setInspectMode('circle'));
+        tabModeBox.addEventListener('click', () => setInspectMode('box'));
+
+        async function enumerateBackCameras() {
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const videoInputs = devices.filter(d => d.kind === 'videoinput');
+                const backCams = videoInputs.filter(d => 
+                    !d.label.toLowerCase().includes('front') && 
+                    !d.label.includes('前面')
+                );
+                videoDevices = backCams.length > 0 ? backCams : videoInputs;
+
+                if (videoDevices.length > 1) {
+                    lensSelectorBar.classList.remove('hidden');
+                    lensButtons.innerHTML = '';
+                    videoDevices.forEach((dev, idx) => {
+                        const btn = document.createElement('button');
+                        btn.textContent = `レンズ ${idx + 1}`;
+                        btn.className = `px-2.5 py-1 rounded text-[11px] font-semibold border transition ${
+                            idx === currentDeviceIndex 
+                            ? 'bg-sky-500 text-white border-sky-400' 
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`;
+                        btn.onclick = () => {
+                            currentDeviceIndex = idx;
+                            startCamera(dev.deviceId);
+                        };
+                        lensButtons.appendChild(btn);
+                    });
+                }
+            } catch (e) {
+                console.warn('Enumerate devices failed:', e);
+            }
+        }
+
+        async function startCamera(specificDeviceId = null) {
+            document.getElementById('camera-error').classList.add('hidden');
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+
+            const videoConstraints = {
+                width: { ideal: 1920 },
+                height: { ideal: 1080 }
+            };
+
+            if (specificDeviceId) {
+                videoConstraints.deviceId = { exact: specificDeviceId };
+            } else {
+                videoConstraints.facingMode = useFrontCamera ? 'user' : { ideal: 'environment' };
+            }
+
+            try {
+                currentStream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: videoConstraints
+                });
+                startOverlay.classList.add('hidden');
+                video.srcObject = currentStream;
+                requestWakeLock();
+
+                if (videoDevices.length === 0) {
+                    await enumerateBackCameras();
+                } else {
+                    Array.from(lensButtons.children).forEach((btn, idx) => {
+                        btn.className = `px-2.5 py-1 rounded text-[11px] font-semibold border transition ${
+                            idx === currentDeviceIndex 
+                            ? 'bg-sky-500 text-white border-sky-400' 
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`;
+                    });
+                }
+
+                const track = currentStream.getVideoTracks()[0];
+                const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+                if (capabilities.torch) {
+                    btnTorch.classList.remove('hidden');
+                } else {
+                    btnTorch.classList.add('hidden');
+                }
+
+                if (capabilities.zoom) {
+                    sliderZoom.min = capabilities.zoom.min || 1.0;
+                    sliderZoom.max = Math.min(capabilities.zoom.max || 4.0, 5.0);
+                    sliderZoom.step = capabilities.zoom.step || 0.1;
+                }
+
+                video.onloadedmetadata = () => {
+                    video.play();
+                    applyZoom(digitalZoom);
+                    if (!isProcessing) {
+                        isProcessing = true;
+                        requestAnimationFrame(processLoop);
+                    }
+                };
+            } catch (err) {
+                console.error('Camera Error:', err);
+                startOverlay.classList.add('hidden');
+                document.getElementById('camera-error').classList.remove('hidden');
+                document.getElementById('error-detail').textContent = 
+                    `カメラにアクセスできませんでした (${err.name}: ${err.message})。アドレスバー左側の鍵アイコンからカメラを許可してください。`;
+            }
+        }
+
+        function applyZoom(val) {
+            digitalZoom = parseFloat(val);
+            zoomVal.textContent = `${digitalZoom.toFixed(1)}x`;
+            if (!currentStream) return;
+
+            const track = currentStream.getVideoTracks()[0];
+            const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+            if (capabilities.zoom) {
+                track.applyConstraints({ advanced: [{ zoom: digitalZoom }] }).catch(() => {});
+                video.style.transform = 'scale(1)';
+            } else {
+                video.style.transform = `scale(${digitalZoom})`;
+            }
+        }
+
+        btnTorch.addEventListener('click', async () => {
+            if (!currentStream) return;
+            const track = currentStream.getVideoTracks()[0];
+            torchOn = !torchOn;
+            try {
+                await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+                btnTorch.classList.toggle('bg-amber-500', torchOn);
+                btnTorch.classList.toggle('text-slate-950', torchOn);
+            } catch (e) {
+                console.warn('Torch failed:', e);
+            }
+        });
+
+        btnSwitchCam.addEventListener('click', () => {
+            if (videoDevices.length > 1) {
+                currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
+                startCamera(videoDevices[currentDeviceIndex].deviceId);
+            } else {
+                useFrontCamera = !useFrontCamera;
+                startCamera();
+            }
+        });
+
+        btnFocus.addEventListener('click', async () => {
+            if (!currentStream) return;
+            const track = currentStream.getVideoTracks()[0];
+            try {
+                await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+                setTimeout(async () => {
+                    await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+                }, 400);
+                btnFocus.classList.add('bg-sky-600', 'text-white');
+                setTimeout(() => btnFocus.classList.remove('bg-sky-600', 'text-white'), 400);
+            } catch (e) {
+                console.warn('Focus trigger not supported:', e);
+            }
+        });
+
+        video.parentElement.addEventListener('click', () => {
+            requestWakeLock();
+            if (currentStream) btnFocus.click();
+        });
+
+        sliderRingRadius.addEventListener('input', (e) => {
+            ringRadiusPct = parseInt(e.target.value, 10);
+            ringRadiusVal.textContent = `${ringRadiusPct}%`;
+            drawCircleOverlay();
+        });
+
+        sliderThreshold.addEventListener('input', (e) => {
+            threshold = parseInt(e.target.value, 10);
+            thresholdVal.textContent = `${threshold}%`;
+        });
+
+        sliderZoom.addEventListener('input', (e) => {
+            applyZoom(e.target.value);
+        });
+
+        // オーバーレイに360度ドーナツリングと検出位置マーカーを描画
+        function drawCircleOverlay() {
+            if (inspectMode !== 'circle') return;
+            const rect = overlayCircleCanvas.parentElement.getBoundingClientRect();
+            const w = Math.round(rect.width);
+            const h = Math.round(rect.height);
+            if (w <= 0 || h <= 0) return;
+
+            if (overlayCircleCanvas.width !== w || overlayCircleCanvas.height !== h) {
+                overlayCircleCanvas.width = w;
+                overlayCircleCanvas.height = h;
+            }
+            ctxOverlay.clearRect(0, 0, w, h);
+
+            const cx = w / 2;
+            const cy = h / 2;
+            const minDim = Math.min(w, h);
+            const midR = (minDim / 2) * (ringRadiusPct / 100);
+            const bandHalf = Math.max(16, minDim * 0.085);
+            const rInner = Math.max(10, midR - bandHalf);
+            const rOuter = midR + bandHalf;
+
+            // 外周・内周のリング線
+            let strokeColor = '#38bdf8'; // standby
+            if (currentMatchState === 'ok') strokeColor = '#22c55e';
+            if (currentMatchState === 'ng') strokeColor = '#ef4444';
+
+            ctxOverlay.save();
+            ctxOverlay.strokeStyle = strokeColor;
+            ctxOverlay.lineWidth = 2.5;
+            ctxOverlay.setLineDash([8, 6]);
+
+            ctxOverlay.beginPath();
+            ctxOverlay.arc(cx, cy, rOuter, 0, Math.PI * 2);
+            ctxOverlay.stroke();
+
+            ctxOverlay.beginPath();
+            ctxOverlay.arc(cx, cy, rInner, 0, Math.PI * 2);
+            ctxOverlay.stroke();
+            ctxOverlay.setLineDash([]);
+
+            // 中心の十字線
+            ctxOverlay.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+            ctxOverlay.lineWidth = 1;
+            ctxOverlay.beginPath();
+            ctxOverlay.moveTo(cx - 10, cy);
+            ctxOverlay.lineTo(cx + 10, cy);
+            ctxOverlay.moveTo(cx, cy - 10);
+            ctxOverlay.lineTo(cx, cy + 10);
+            ctxOverlay.stroke();
+
+            // 未登録時は「12時方向（登録位置）」の扇形枠を強調表示
+            if (!masterFeatures) {
+                const startRad = -Math.PI / 2 - (Math.PI / 4); // -135度
+                const endRad = -Math.PI / 2 + (Math.PI / 4);   // -45度
+                ctxOverlay.beginPath();
+                ctxOverlay.arc(cx, cy, rOuter, startRad, endRad);
+                ctxOverlay.arc(cx, cy, rInner, endRad, startRad, true);
+                ctxOverlay.closePath();
+                ctxOverlay.fillStyle = 'rgba(56, 189, 248, 0.25)';
+                ctxOverlay.fill();
+                ctxOverlay.strokeStyle = '#38bdf8';
+                ctxOverlay.lineWidth = 3;
+                ctxOverlay.stroke();
+
+                ctxOverlay.fillStyle = '#e0f2fe';
+                ctxOverlay.font = 'bold 11px sans-serif';
+                ctxOverlay.textAlign = 'center';
+                ctxOverlay.fillText('▲ ここに刻印を合わせて登録', cx, cy - rOuter - 8);
+            } else if (currentMatchState === 'ok') {
+                // OK検出時は見つかった角度に緑色のハイライト扇形を描画
+                const centerRad = -Math.PI / 2 + (detectedAngleDeg * Math.PI / 180);
+                const startRad = centerRad - (Math.PI / 4);
+                const endRad = centerRad + (Math.PI / 4);
+                ctxOverlay.beginPath();
+                ctxOverlay.arc(cx, cy, rOuter + 2, startRad, endRad);
+                ctxOverlay.arc(cx, cy, rInner - 2, endRad, startRad, true);
+                ctxOverlay.closePath();
+                ctxOverlay.fillStyle = 'rgba(34, 197, 94, 0.35)';
+                ctxOverlay.fill();
+                ctxOverlay.strokeStyle = '#22c55e';
+                ctxOverlay.lineWidth = 3.5;
+                ctxOverlay.stroke();
+            }
+
+            ctxOverlay.restore();
+        }
+
+        // 凹凸エッジ特徴量抽出（共通）
+        function extractEdgeFeatures(imageData, width, height) {
+            const data = imageData.data;
+            const gray = new Float32Array(width * height);
+            const useGreen = chkGreenMode.checked;
+
+            for (let i = 0; i < width * height; i++) {
+                const idx = i * 4;
+                if (useGreen) {
+                    gray[i] = data[idx + 1] * 0.7 + data[idx] * 0.15 + data[idx + 2] * 0.15;
+                } else {
+                    gray[i] = data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114;
+                }
+            }
+
+            const blur = new Float32Array(width * height);
+            for (let y = 1; y < height - 1; y++) {
+                for (let x = 1; x < width - 1; x++) {
+                    const i = y * width + x;
+                    blur[i] = (
+                        gray[i - width - 1] + 2 * gray[i - width] + gray[i - width + 1] +
+                        2 * gray[i - 1]     + 4 * gray[i]         + 2 * gray[i + 1] +
+                        gray[i + width - 1] + 2 * gray[i + width] + gray[i + width + 1]
+                    ) / 16.0;
+                }
+            }
+
+            const edge = new Float32Array(width * height);
+            let maxVal = 1.0;
+            for (let y = 1; y < height - 1; y++) {
+                for (let x = 1; x < width - 1; x++) {
+                    const i = y * width + x;
+                    const gx = (
+                        -blur[i - width - 1] + blur[i - width + 1] +
+                        -2 * blur[i - 1]     + 2 * blur[i + 1] +
+                        -blur[i + width - 1] + blur[i + width + 1]
+                    );
+                    const gy = (
+                        -blur[i - width - 1] - 2 * blur[i - width] - blur[i - width + 1] +
+                        blur[i + width - 1]  + 2 * blur[i + width] + blur[i + width + 1]
+                    );
+                    const mag = Math.sqrt(gx * gx + gy * gy);
+                    edge[i] = mag;
+                    if (mag > maxVal) maxVal = mag;
+                }
+            }
+
+            const norm = new Float32Array(width * height);
+            const scale = 255.0 / Math.max(maxVal * 0.85, 20.0);
+            for (let i = 0; i < width * height; i++) {
+                let v = edge[i] * scale;
+                norm[i] = v < 35 ? 0 : Math.min(255, v);
+            }
+
+            return norm;
+        }
+
+        function renderFeaturesToCanvas(features, ctx, width, height) {
+            const imgData = ctx.createImageData(width, height);
+            for (let i = 0; i < width * height; i++) {
+                const v = features[i];
+                const idx = i * 4;
+                imgData.data[idx] = v * 0.4;
+                imgData.data[idx + 1] = v;
+                imgData.data[idx + 2] = v * 0.9;
+                imgData.data[idx + 3] = 255;
+            }
+            ctx.putImageData(imgData, 0, 0);
+        }
+
+        // ① 全周360°モード用：ドーナツリングをまっすぐな帯状(POLAR_W x POLAR_H)に展開
+        function capturePolarRingImageData() {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            if (!vw || !vh) return null;
+
+            const container = video.parentElement.getBoundingClientRect();
+            const track = currentStream ? currentStream.getVideoTracks()[0] : null;
+            const caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
+            const effectiveCssZoom = caps.zoom ? 1.0 : digitalZoom;
+
+            const videoRatio = vw / vh;
+            const containerRatio = container.width / container.height;
+            let renderW, renderH, offsetX, offsetY;
+
+            if (containerRatio > videoRatio) {
+                renderW = container.width;
+                renderH = container.width / videoRatio;
+                offsetX = 0;
+                offsetY = (container.height - renderH) / 2;
+            } else {
+                renderH = container.height;
+                renderW = container.height * videoRatio;
+                offsetX = (container.width - renderW) / 2;
+                offsetY = 0;
+            }
+
+            // ビデオフレーム全体の中心とリング半径をビデオ座標に変換
+            const minDim = Math.min(container.width, container.height);
+            const midR_screen = (minDim / 2) * (ringRadiusPct / 100);
+            const bandHalf_screen = Math.max(16, minDim * 0.085);
+
+            // 正方形領域を切り出して極座標変換を高速実行
+            const cropSize_screen = (midR_screen + bandHalf_screen) * 2;
+            const normCenterX = ((container.width / 2 - container.width / 2) / effectiveCssZoom + container.width / 2 - offsetX) / renderW;
+            const normCenterY = ((container.height / 2 - container.height / 2) / effectiveCssZoom + container.height / 2 - offsetY) / renderH;
+            const normW = (cropSize_screen / effectiveCssZoom) / renderW;
+            const normH = (cropSize_screen / effectiveCssZoom) / renderH;
+
+            const sx = (normCenterX - normW / 2) * vw;
+            const sy = (normCenterY - normH / 2) * vh;
+            const sw = normW * vw;
+            const sh = normH * vh;
+
+            if (sw <= 10 || sh <= 10) return null;
+
+            const sqSize = 240;
+            canvasProc.width = sqSize;
+            canvasProc.height = sqSize;
+            ctxProc.drawImage(video, sx, sy, sw, sh, 0, 0, sqSize, sqSize);
+            const srcData = ctxProc.getImageData(0, 0, sqSize, sqSize).data;
+
+            const polarImg = ctxLive.createImageData(POLAR_W, POLAR_H);
+            const dstData = polarImg.data;
+
+            const sqCenter = sqSize / 2;
+            const outerR_px = sqSize / 2;
+            const innerR_px = outerR_px * ((midR_screen - bandHalf_screen) / (midR_screen + bandHalf_screen));
+
+            // x = 0 が真上（12時方向: -90°）になるように時計回りに360度展開
+            for (let x = 0; x < POLAR_W; x++) {
+                const theta = -Math.PI / 2 + (x / POLAR_W) * Math.PI * 2;
+                const cosT = Math.cos(theta);
+                const sinT = Math.sin(theta);
+
+                for (let y = 0; y < POLAR_H; y++) {
+                    // y=0が外周側、y=POLAR_H-1が内周側
+                    const r = outerR_px - (y / (POLAR_H - 1)) * (outerR_px - innerR_px);
+                    const px = Math.min(sqSize - 1, Math.max(0, Math.round(sqCenter + r * cosT)));
+                    const py = Math.min(sqSize - 1, Math.max(0, Math.round(sqCenter + r * sinT)));
+
+                    const srcIdx = (py * sqSize + px) * 4;
+                    const dstIdx = (y * POLAR_W + x) * 4;
+                    dstData[dstIdx] = srcData[srcIdx];
+                    dstData[dstIdx + 1] = srcData[srcIdx + 1];
+                    dstData[dstIdx + 2] = srcData[srcIdx + 2];
+                    dstData[dstIdx + 3] = 255;
+                }
+            }
+
+            return polarImg;
+        }
+
+        // ② 四角枠モード用切り出し
+        function captureBoxRoiImageData() {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            if (!vw || !vh) return null;
+
+            const container = video.parentElement.getBoundingClientRect();
+            const box = targetBox.getBoundingClientRect();
+
+            const track = currentStream ? currentStream.getVideoTracks()[0] : null;
+            const caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
+            const effectiveCssZoom = caps.zoom ? 1.0 : digitalZoom;
+
+            const videoRatio = vw / vh;
+            const containerRatio = container.width / container.height;
+            let renderW, renderH, offsetX, offsetY;
+
+            if (containerRatio > videoRatio) {
+                renderW = container.width;
+                renderH = container.width / videoRatio;
+                offsetX = 0;
+                offsetY = (container.height - renderH) / 2;
+            } else {
+                renderH = container.height;
+                renderW = container.height * videoRatio;
+                offsetX = (container.width - renderW) / 2;
+                offsetY = 0;
+            }
+
+            const boxCenterX = (box.left - container.left) + box.width / 2;
+            const boxCenterY = (box.top - container.top) + box.height / 2;
+
+            const normCenterX = ((boxCenterX - container.width / 2) / effectiveCssZoom + container.width / 2 - offsetX) / renderW;
+            const normCenterY = ((boxCenterY - container.height / 2) / effectiveCssZoom + container.height / 2 - offsetY) / renderH;
+            const normW = (box.width / effectiveCssZoom) / renderW;
+            const normH = (box.height / effectiveCssZoom) / renderH;
+
+            const sx = Math.max(0, (normCenterX - normW / 2) * vw);
+            const sy = Math.max(0, (normCenterY - normH / 2) * vh);
+            const sw = Math.min(vw - sx, normW * vw);
+            const sh = Math.min(vh - sy, normH * vh);
+
+            if (sw <= 0 || sh <= 0) return null;
+
+            canvasProc.width = BOX_W;
+            canvasProc.height = BOX_H;
+            ctxProc.drawImage(video, sx, sy, sw, sh, 0, 0, BOX_W, BOX_H);
+            return ctxProc.getImageData(0, 0, BOX_W, BOX_H);
+        }
+
+        // ① 全周360°スライド探索マッチング（0〜360度すべてを高速探索）
+        function computeCircularMatchScore(livePolarFeat, masterArcFeat) {
+            const marginY = 4;
+            const coreH = POLAR_H - marginY * 2;
+            const count = MASTER_ARC_W * coreH;
+
+            let sumM = 0;
+            for (let y = marginY; y < POLAR_H - marginY; y++) {
+                for (let x = 0; x < MASTER_ARC_W; x++) {
+                    sumM += masterArcFeat[y * MASTER_ARC_W + x];
+                }
+            }
+            const meanM = sumM / count;
+
+            let varM = 0;
+            for (let y = marginY; y < POLAR_H - marginY; y++) {
+                for (let x = 0; x < MASTER_ARC_W; x++) {
+                    const diff = masterArcFeat[y * MASTER_ARC_W + x] - meanM;
+                    varM += diff * diff;
+                }
+            }
+            if (varM < 800) return { score: 0, angleDeg: 0 };
+
+            let bestScore = 0;
+            let bestStartX = 0;
+
+            // 360度(240ステップ)を2ステップ(3度)刻みで高速スキャン＋半径方向(dy)も微調整
+            for (let dy = -3; dy <= 3; dy += 3) {
+                for (let startX = 0; startX < POLAR_W; startX += 2) {
+                    let sumL = 0;
+                    for (let y = marginY; y < POLAR_H - marginY; y++) {
+                        const ly = y + dy;
+                        for (let x = 0; x < MASTER_ARC_W; x++) {
+                            const lx = (startX + x) % POLAR_W;
+                            sumL += livePolarFeat[ly * POLAR_W + lx];
+                        }
+                    }
+                    const meanL = sumL / count;
+
+                    let num = 0;
+                    let varL = 0;
+                    for (let y = marginY; y < POLAR_H - marginY; y++) {
+                        const ly = y + dy;
+                        for (let x = 0; x < MASTER_ARC_W; x++) {
+                            const lx = (startX + x) % POLAR_W;
+                            const mDiff = masterArcFeat[y * MASTER_ARC_W + x] - meanM;
+                            const lDiff = livePolarFeat[ly * POLAR_W + lx] - meanL;
+                            num += mDiff * lDiff;
+                            varL += lDiff * lDiff;
+                        }
+                    }
+
+                    if (varL > 800) {
+                        const ncc = num / Math.sqrt(varM * varL);
+                        if (ncc > bestScore) {
+                            bestScore = ncc;
+                            bestStartX = startX;
+                        }
+                    }
+                }
+            }
+
+            // 見つかったベスト位置の前後1ステップ(1.5度)も精密チェック
+            for (let offset = -1; offset <= 1; offset += 2) {
+                const startX = (bestStartX + offset + POLAR_W) % POLAR_W;
+                let sumL = 0;
+                for (let y = marginY; y < POLAR_H - marginY; y++) {
+                    for (let x = 0; x < MASTER_ARC_W; x++) {
+                        const lx = (startX + x) % POLAR_W;
+                        sumL += livePolarFeat[y * POLAR_W + lx];
+                    }
+                }
+                const meanL = sumL / count;
+                let num = 0, varL = 0;
+                for (let y = marginY; y < POLAR_H - marginY; y++) {
+                    for (let x = 0; x < MASTER_ARC_W; x++) {
+                        const lx = (startX + x) % POLAR_W;
+                        const mDiff = masterArcFeat[y * MASTER_ARC_W + x] - meanM;
+                        const lDiff = livePolarFeat[y * POLAR_W + lx] - meanL;
+                        num += mDiff * lDiff;
+                        varL += lDiff * lDiff;
+                    }
+                }
+                if (varL > 800) {
+                    const ncc = num / Math.sqrt(varM * varL);
+                    if (ncc > bestScore) {
+                        bestScore = ncc;
+                        bestStartX = startX;
+                    }
+                }
+            }
+
+            const centerIdx = (bestStartX + MASTER_ARC_W / 2) % POLAR_W;
+            const angleDeg = Math.round((centerIdx / POLAR_W) * 360);
+            return {
+                score: Math.max(0, Math.min(100, Math.round(bestScore * 100))),
+                angleDeg
+            };
+        }
+
+        // ② 四角枠モード用マッチング
+        function computeBoxMatchScore(liveFeat, masterFeat, width, height) {
+            const marginX = 16;
+            const marginY = 10;
+            const coreW = width - marginX * 2;
+            const coreH = height - marginY * 2;
+
+            let sumM = 0;
+            let count = coreW * coreH;
+            for (let y = marginY; y < height - marginY; y++) {
+                for (let x = marginX; x < width - marginX; x++) {
+                    sumM += masterFeat[y * width + x];
+                }
+            }
+            const meanM = sumM / count;
+
+            let varM = 0;
+            for (let y = marginY; y < height - marginY; y++) {
+                for (let x = marginX; x < width - marginX; x++) {
+                    const diff = masterFeat[y * width + x] - meanM;
+                    varM += diff * diff;
+                }
+            }
+            if (varM < 1000) return 0;
+
+            let bestScore = 0;
+            const shiftRangeX = 12;
+            const shiftRangeY = 8;
+
+            for (let dy = -shiftRangeY; dy <= shiftRangeY; dy += 2) {
+                for (let dx = -shiftRangeX; dx <= shiftRangeX; dx += 2) {
+                    let sumL = 0;
+                    for (let y = marginY; y < height - marginY; y++) {
+                        const ly = y + dy;
+                        for (let x = marginX; x < width - marginX; x++) {
+                            sumL += liveFeat[ly * width + (x + dx)];
+                        }
+                    }
+                    const meanL = sumL / count;
+
+                    let num = 0;
+                    let varL = 0;
+                    for (let y = marginY; y < height - marginY; y++) {
+                        const ly = y + dy;
+                        for (let x = marginX; x < width - marginX; x++) {
+                            const mDiff = masterFeat[y * width + x] - meanM;
+                            const lDiff = liveFeat[ly * width + (x + dx)] - meanL;
+                            num += mDiff * lDiff;
+                            varL += lDiff * lDiff;
+                        }
+                    }
+
+                    if (varL > 1000) {
+                        const ncc = num / Math.sqrt(varM * varL);
+                        if (ncc > bestScore) {
+                            bestScore = ncc;
+                        }
+                    }
+                }
+            }
+
+            return Math.max(0, Math.min(100, Math.round(bestScore * 100)));
+        }
+
+        // 正解マスター登録ボタン
+        btnRegister.addEventListener('click', () => {
+            if (inspectMode === 'circle') {
+                const polarImg = capturePolarRingImageData();
+                if (!polarImg) return;
+                const fullPolarFeat = extractEdgeFeatures(polarImg, POLAR_W, POLAR_H);
+
+                // 12時方向（x=0を中心に左右 MASTER_ARC_W/2 分）を切り出してマスター保存
+                const arcFeat = new Float32Array(MASTER_ARC_W * POLAR_H);
+                const halfArc = MASTER_ARC_W / 2;
+                for (let y = 0; y < POLAR_H; y++) {
+                    for (let x = 0; x < MASTER_ARC_W; x++) {
+                        const srcX = (x - halfArc + POLAR_W) % POLAR_W;
+                        arcFeat[y * MASTER_ARC_W + x] = fullPolarFeat[y * POLAR_W + srcX];
+                    }
+                }
+                masterFeatures = arcFeat;
+                renderFeaturesToCanvas(masterFeatures, ctxMaster, MASTER_ARC_W, POLAR_H);
+                guideBadge.textContent = '360°全周検査中：どの向きでもキャップをリングに置くだけ！';
+            } else {
+                const roiData = captureBoxRoiImageData();
+                if (!roiData) return;
+                masterFeatures = extractEdgeFeatures(roiData, BOX_W, BOX_H);
+                renderFeaturesToCanvas(masterFeatures, ctxMaster, BOX_W, BOX_H);
+                guideBadge.textContent = '検査中：キャップをかざして刻印を合わせてください';
+            }
+
+            masterPlaceholder.classList.add('hidden');
+            canvasMaster.classList.remove('hidden');
+            btnClearMaster.classList.remove('hidden');
+            guideBadge.className = 'px-3 py-1 rounded-full bg-emerald-950/90 backdrop-blur-sm text-[11px] sm:text-xs font-bold text-emerald-300 border border-emerald-500/40 text-center max-w-[92%]';
+            playBeep();
+        });
+
+        function clearMasterData() {
+            masterFeatures = null;
+            currentMatchState = 'standby';
+            hasBeepedForCurrentOk = false;
+            ngStreakFrames = 0;
+            masterPlaceholder.classList.remove('hidden');
+            canvasMaster.classList.add('hidden');
+            btnClearMaster.classList.add('hidden');
+
+            targetBox.className = `${inspectMode === 'box' ? '' : 'hidden '}w-48 h-24 sm:w-56 sm:h-28 border-4 border-dashed target-standby rounded-xl relative flex items-center justify-center transition-colors duration-200 my-auto`;
+            resultBanner.className = 'px-5 py-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700 shadow-lg flex items-center gap-3';
+            resultIcon.textContent = '⏳';
+            resultText.textContent = '未登録（待機中）';
+            resultText.className = 'text-lg sm:text-xl font-black tracking-wider text-slate-300';
+            scoreText.textContent = '一致度: -- %';
+            guideBadge.className = 'px-3 py-1 rounded-full bg-slate-900/85 backdrop-blur-sm text-[11px] sm:text-xs font-medium text-sky-300 border border-sky-500/30 text-center max-w-[92%]';
+            guideBadge.textContent = inspectMode === 'circle'
+                ? '登録時：刻印をリングの「真上（12時方向）」に合わせてください'
+                : 'キャップのフチの刻印を枠内に合わせてください';
+        }
+
+        btnClearMaster.addEventListener('click', clearMasterData);
+
+        let lastFrameTime = 0;
+        function processLoop(timestamp) {
+            if (timestamp - lastFrameTime > 85) {
+                lastFrameTime = timestamp;
+
+                if (inspectMode === 'circle') {
+                    const polarImg = capturePolarRingImageData();
+                    if (polarImg) {
+                        const livePolarFeat = extractEdgeFeatures(polarImg, POLAR_W, POLAR_H);
+                        renderFeaturesToCanvas(livePolarFeat, ctxLive, POLAR_W, POLAR_H);
+
+                        if (masterFeatures) {
+                            const { score, angleDeg } = computeCircularMatchScore(livePolarFeat, masterFeatures);
+                            detectedAngleDeg = angleDeg;
+                            scoreText.textContent = `一致度: ${score}% (基準: ${threshold}%) / 位置: ${angleDeg}°`;
+
+                            if (score >= threshold) {
+                                currentMatchState = 'ok';
+                                ngStreakFrames = 0;
+                                resultBanner.className = 'px-5 py-1.5 rounded-2xl bg-emerald-950/95 backdrop-blur-md border-2 border-emerald-400 shadow-lg shadow-emerald-500/30 flex items-center gap-3 scale-105 transition-all duration-150';
+                                resultIcon.textContent = '✅';
+                                resultText.textContent = 'OK（刻印一致）';
+                                resultText.className = 'text-lg sm:text-xl font-black tracking-wider text-emerald-400';
+
+                                if (!hasBeepedForCurrentOk) {
+                                    playBeep();
+                                    hasBeepedForCurrentOk = true;
+                                }
+                            } else {
+                                currentMatchState = 'ng';
+                                ngStreakFrames++;
+                                // 3フレーム以上（約0.3秒）不一致が続いたら「次のキャップに入れ替わった」とみなして音をリセット
+                                if (ngStreakFrames >= 3) {
+                                    hasBeepedForCurrentOk = false;
+                                }
+                                resultBanner.className = 'px-5 py-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-rose-500/50 shadow-lg flex items-center gap-3 transition-all duration-150';
+                                resultIcon.textContent = '🔍';
+                                resultText.textContent = '全周スキャン中...';
+                                resultText.className = 'text-lg sm:text-xl font-black tracking-wider text-rose-400';
+                            }
+                        }
+                    }
+                    drawCircleOverlay();
+                } else {
+                    const roiData = captureBoxRoiImageData();
+                    if (roiData) {
+                        const liveFeatures = extractEdgeFeatures(roiData, BOX_W, BOX_H);
+                        renderFeaturesToCanvas(liveFeatures, ctxLive, BOX_W, BOX_H);
+
+                        if (masterFeatures) {
+                            const score = computeBoxMatchScore(liveFeatures, masterFeatures, BOX_W, BOX_H);
+                            scoreText.textContent = `一致度: ${score}% (基準: ${threshold}%)`;
+
+                            if (score >= threshold) {
+                                ngStreakFrames = 0;
+                                targetBox.classList.remove('target-standby', 'target-ng');
+                                targetBox.classList.add('target-ok');
+                                resultBanner.className = 'px-5 py-1.5 rounded-2xl bg-emerald-950/95 backdrop-blur-md border-2 border-emerald-400 shadow-lg shadow-emerald-500/30 flex items-center gap-3 scale-105 transition-all duration-150';
+                                resultIcon.textContent = '✅';
+                                resultText.textContent = 'OK（刻印一致）';
+                                resultText.className = 'text-lg sm:text-xl font-black tracking-wider text-emerald-400';
+
+                                if (!hasBeepedForCurrentOk) {
+                                    playBeep();
+                                    hasBeepedForCurrentOk = true;
+                                }
+                            } else {
+                                ngStreakFrames++;
+                                if (ngStreakFrames >= 3) {
+                                    hasBeepedForCurrentOk = false;
+                                }
+                                targetBox.classList.remove('target-standby', 'target-ok');
+                                targetBox.classList.add('target-ng');
+                                resultBanner.className = 'px-5 py-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-rose-500/50 shadow-lg flex items-center gap-3 transition-all duration-150';
+                                resultIcon.textContent = '🔍';
+                                resultText.textContent = '不一致 / 探索中';
+                                resultText.className = 'text-lg sm:text-xl font-black tracking-wider text-rose-400';
+                            }
+                        }
+                    }
+                }
+            }
+            requestAnimationFrame(processLoop);
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            drawCircleOverlay();
+            startCamera();
+        });
+        window.addEventListener('resize', drawCircleOverlay);
+    </script>
+</body>
+</html>
